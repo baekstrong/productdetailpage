@@ -333,6 +333,10 @@ class StaticPageTests(unittest.TestCase):
         self.assertIn("reservation_success", solapi)
         self.assertIn("reservation_waitlist", solapi)
         self.assertIn("수강 대기 신청이 완료되었습니다", solapi)
+        # 접수 문자에 본인 취소 방법(내 예약 조회 링크) 안내
+        self.assertIn("[신청 취소 방법]", solapi)
+        self.assertIn("[대기 취소 방법]", solapi)
+        self.assertIn("productdetailpage/lookup.html", solapi)
 
         # 프론트는 함수 호출만, 직접 insert 금지
         self.assertIn("functions/v1/submit-reservation", html)

@@ -47,7 +47,11 @@ const templates: Record<MessageType, string> = {
 {payment_url}
 
 결제는 안내 후 {payment_deadline_hours}시간까지 가능하며, 기한이 지나면 신청이 취소되고 다음 분께 자리가 안내됩니다
-수강이 어려우시면 이 문자로 회신 주세요`,
+
+[신청 취소 방법]
+결제 전에는 '내 예약 조회'에서 이름·전화번호로 확인 후 직접 취소할 수 있습니다
+https://baekstrong.github.io/productdetailpage/lookup.html
+결제 후 취소·환불은 이 문자로 회신 주세요`,
   // 접수 문자 — 신청 시점에 만석인 경우(대기)
   reservation_waitlist: `케틀벨 원데이 수업 수강 대기 신청이 완료되었습니다
 
@@ -56,7 +60,11 @@ const templates: Record<MessageType, string> = {
 현재 정원이 모두 차서 대기 {waitlist_rank}순위로 접수되었습니다
 (현재 기준이며, 앞 신청자가 취소하면 순번은 앞당겨집니다)
 여석이 생기면 대기 순서대로 결제 안내 문자를 보내드립니다
-문자의 링크에서 결제까지 완료해야 자리가 확정됩니다`,
+문자의 링크에서 결제까지 완료해야 자리가 확정됩니다
+
+[대기 취소 방법]
+'내 예약 조회'에서 이름·전화번호로 확인 후 직접 취소할 수 있습니다
+https://baekstrong.github.io/productdetailpage/lookup.html`,
   // 결제 안내 문자
   'payment 안내': `케틀벨 원데이 수업 결제 안내드립니다
 
