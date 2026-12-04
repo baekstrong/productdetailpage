@@ -28,13 +28,20 @@
         <input id="admin-password" type="password" autocomplete="current-password" placeholder="관리자 비밀번호" class="min-w-0 flex-1 rounded-xl border border-slate-300 px-4 py-3" required />
         <button class="rounded-xl bg-orange-500 px-5 py-3 font-bold text-white" type="submit">접속</button>
       </form>
+      <label class="mt-3 flex items-center gap-2 text-sm text-slate-600">
+        <input id="remember-password" type="checkbox" class="h-4 w-4 accent-orange-500" />
+        이 기기에 비밀번호 저장 (다음부터 자동 접속 · 공용 PC에서는 체크하지 마세요)
+      </label>
       <p id="login-message" class="mt-3 text-sm text-slate-500">관리자 비밀번호를 입력해 주세요.</p>
     </section>
 
     <section id="admin-app" class="mt-6 hidden space-y-6">
       <div class="sticky top-0 z-10 flex items-center justify-between gap-3 rounded-2xl bg-slate-900/95 px-5 py-3 ring-1 ring-slate-700 backdrop-blur">
-        <p class="text-sm text-slate-300">최신 신청·상태를 확인하려면 <b class="text-white">브라우저 새로고침(F5) 대신</b> 이 버튼을 누르세요. (F5는 비밀번호를 다시 입력해야 합니다)</p>
-        <button id="refresh-button-top" type="button" class="shrink-0 rounded-xl bg-orange-500 px-5 py-2.5 font-bold text-white hover:bg-orange-600">🔄 새로고침</button>
+        <p class="text-sm text-slate-300">최신 신청·상태를 확인하려면 <b class="text-white">브라우저 새로고침(F5) 대신</b> 이 버튼을 누르세요. (비밀번호를 저장하지 않았다면 F5 시 다시 입력해야 합니다)</p>
+        <div class="flex shrink-0 gap-2">
+          <button id="refresh-button-top" type="button" class="shrink-0 rounded-xl bg-orange-500 px-5 py-2.5 font-bold text-white hover:bg-orange-600">🔄 새로고침</button>
+          <button id="logout-button" type="button" class="shrink-0 rounded-xl bg-slate-700 px-4 py-2.5 font-bold text-white hover:bg-slate-600">로그아웃</button>
+        </div>
       </div>
       <section class="rounded-3xl bg-white p-6 text-slate-900">
         <div class="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
@@ -311,8 +318,9 @@
     const adminReservationsEndpoint = 'supabase/functions/admin-reservations';
     const solapiEndpoint = 'supabase/functions/solapi-reservations';
     // [개발자 메모] 보안 모델 — 운영자 화면에는 노출하지 않는다.
-    // 관리자 비밀번호는 클라이언트에 저장하지 않고, Supabase Edge Function이
-    // ADMIN_PASSWORD_HASH(SHA-256) 시크릿과 비교해 서버에서 검증한다.
+    // 관리자 비밀번호 검증은 Supabase Edge Function이 ADMIN_PASSWORD_HASH(SHA-256)
+    // 시크릿과 비교해 서버에서 한다. 운영자가 '이 기기에 비밀번호 저장'을 체크한 경우에만
+    // 해당 브라우저 localStorage(ADMIN_PW_STORAGE_KEY)에 보관해 자동 접속한다(로그아웃 시 삭제).
     let adminPassword = '';
     let adminData = { classes: [], reservations: [], messageLogs: [], blockedPhones: [], settings: {} };
     let currentClassId = '';
@@ -1328,20 +1336,49 @@
       }
     }
 
-    // 비밀번호는 클라이언트(브라우저 저장소)에 보관하지 않는다(보안 정책). 새로고침(F5) 시 재입력이 필요하므로,
-    // 데이터 갱신은 페이지를 새로고침하지 말고 화면의 '새로고침' 버튼을 쓰면 비번 재입력 없이 최신 상태를 불러온다.
-    document.getElementById('login-form').addEventListener('submit', async (event) => {
-      event.preventDefault();
-      adminPassword = document.getElementById('admin-password').value;
-      document.getElementById('login-message').textContent = '관리자 정보를 확인하는 중입니다.';
+    // 비밀번호 저장: 체크 시 이 브라우저에만 보관하고 다음 방문/F5 때 자동 접속한다.
+    // 저장된 비번으로 접속 실패(비번 변경 등)하면 저장값을 지운다. '로그아웃'은 저장값 삭제 후 첫 화면으로.
+    const ADMIN_PW_STORAGE_KEY = 'kettlebell_admin_saved_password';
+    function readSavedPassword() { try { return window.localStorage.getItem(ADMIN_PW_STORAGE_KEY) || ''; } catch (e) { return ''; } }
+    function writeSavedPassword(value) {
+      try {
+        if (value) window.localStorage.setItem(ADMIN_PW_STORAGE_KEY, value);
+        else window.localStorage.removeItem(ADMIN_PW_STORAGE_KEY);
+      } catch (e) { /* 저장소 사용 불가(사생활 보호 모드 등) — 무시 */ }
+    }
+
+    async function loginWithPassword(password, fromSaved) {
+      adminPassword = password;
+      document.getElementById('login-message').textContent = fromSaved ? '저장된 비밀번호로 접속하는 중입니다.' : '관리자 정보를 확인하는 중입니다.';
       try {
         await loadAdminData();
+        writeSavedPassword(document.getElementById('remember-password').checked ? password : '');
         document.querySelector('[data-admin-login]').classList.add('hidden');
         document.getElementById('admin-app').classList.remove('hidden');
       } catch (error) {
-        document.getElementById('login-message').textContent = `접속 실패: ${error.message}`;
+        adminPassword = '';
+        if (fromSaved) {
+          writeSavedPassword('');
+          document.getElementById('admin-password').value = '';
+          document.getElementById('remember-password').checked = false;
+          document.getElementById('login-message').textContent = `저장된 비밀번호로 접속하지 못했습니다(${error.message}). 비밀번호를 다시 입력해 주세요.`;
+        } else {
+          document.getElementById('login-message').textContent = `접속 실패: ${error.message}`;
+        }
       }
+    }
+
+    document.getElementById('login-form').addEventListener('submit', (event) => {
+      event.preventDefault();
+      loginWithPassword(document.getElementById('admin-password').value, false);
     });
+
+    document.getElementById('logout-button').addEventListener('click', () => {
+      writeSavedPassword('');
+      adminPassword = '';
+      window.location.reload();
+    });
+
 
     document.getElementById('bulk-approve-button').addEventListener('click', async () => {
       const classId = selectedClassId();
@@ -1708,6 +1745,14 @@
     window.renderReservations = renderReservations;
     window.renderClassManager = renderClassManager;
     window.updateReservationStatus = updateReservationStatus;
+    // 저장된 비밀번호가 있으면 스크립트 초기화가 모두 끝난 뒤 자동 접속한다.
+    (function autoLoginFromSaved() {
+      const saved = readSavedPassword();
+      if (!saved) return;
+      document.getElementById('admin-password').value = saved;
+      document.getElementById('remember-password').checked = true;
+      loginWithPassword(saved, true);
+    })();
   </script>
 </body>
 </html>

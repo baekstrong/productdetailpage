@@ -168,7 +168,11 @@ class StaticPageTests(unittest.TestCase):
         self.assertIn("callAdminApi", html)
         self.assertIn("updateReservationStatus", html)
         self.assertIn("renderReservations", html)
-        self.assertNotIn("localStorage", html)
+        # localStorage는 운영자가 선택한 '비밀번호 저장' 용도로만 쓴다(데모/예약 데이터 저장 금지).
+        self.assertIn("ADMIN_PW_STORAGE_KEY", html)
+        for line in html.splitlines():
+            if "localStorage." in line:
+                self.assertIn("ADMIN_PW_STORAGE_KEY", line)
         self.assertNotIn("홍길동", html)
         self.assertNotIn("김철수", html)
         self.assertNotIn("demoReservations", html)
