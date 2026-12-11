@@ -324,6 +324,7 @@
     let adminPassword = '';
     let adminData = { classes: [], reservations: [], messageLogs: [], blockedPhones: [], settings: {} };
     let currentClassId = '';
+    let showPastClasses = false; // 수업 일시 표에서 종료된 수업 펼침 여부
 
     // 결제 안내 후 결제 기한(시간) — 운영 설정값, 기본 24. 문자 치환·경과 배지 기준 공용.
     function deadlineHours() {
@@ -372,6 +373,9 @@
 
     function setSelectedClass(id) {
       currentClassId = id;
+      // 달력 등에서 종료된 수업을 고르면 표의 종료 수업 목록을 펼쳐 선택 행이 보이게 한다.
+      const picked = (adminData.classes || []).find((c) => c.class_id === id);
+      if (picked && isPastClass(picked)) showPastClasses = true;
       renderAdminData();
     }
 
@@ -1144,13 +1148,10 @@
         body.innerHTML = '<tr><td class="p-5 text-center text-slate-500" colspan="7">등록된 수업 일정이 없습니다. 위에서 새 일정을 등록하세요.</td></tr>';
         return;
       }
-      // 종료된(시작 시각이 지난) 수업은 목록에서 숨긴다. 단, 달력에서 지금 선택한 수업은 예외로 보여준다.
-      const visible = classes.filter((c) => !isPastClass(c) || c.class_id === currentClassId);
-      if (!visible.length) {
-        body.innerHTML = '<tr><td class="p-5 text-center text-slate-500" colspan="7">예정된 수업 일정이 없습니다. 종료된 수업은 숨겨져 있으며, 달력에서 확인할 수 있습니다.</td></tr>';
-        return;
-      }
-      body.innerHTML = visible.map((c) => {
+      // 종료된(시작 시각이 지난) 수업은 기본으로 접어 두고, '종료된 수업 N개' 줄을 눌러 펼친다.
+      const upcoming = classes.filter((c) => !isPastClass(c));
+      const pastClasses = classes.filter((c) => isPastClass(c));
+      const rowHtml = (c) => {
         const time = `${String(c.start_time || '').slice(0, 5)}~${String(c.end_time || '').slice(0, 5)}`;
         const past = isPastClass(c);
         const pastBadge = past ? ' <span class="ml-1 rounded-full bg-slate-200 px-2 py-0.5 text-xs font-bold text-slate-500">종료</span>' : '';
@@ -1172,7 +1173,18 @@
               </div>
             </td>
           </tr>`;
-      }).join('');
+      };
+      let html = upcoming.length
+        ? upcoming.map(rowHtml).join('')
+        : '<tr><td class="p-5 text-center text-slate-500" colspan="7">예정된 수업 일정이 없습니다.</td></tr>';
+      if (pastClasses.length) {
+        html += `
+          <tr data-toggle-past-classes class="cursor-pointer border-b border-slate-100 bg-slate-100 text-slate-600 hover:bg-slate-200">
+            <td class="p-3 text-sm font-bold" colspan="7">${showPastClasses ? '▾' : '▸'} 종료된 수업 ${pastClasses.length}개 ${showPastClasses ? '접기' : '펼치기'}</td>
+          </tr>`;
+        if (showPastClasses) html += pastClasses.map(rowHtml).join('');
+      }
+      body.innerHTML = html;
     }
 
     // timestamptz(ISO) → datetime-local 입력값(KST 벽시계 YYYY-MM-DDTHH:mm)
@@ -1684,6 +1696,11 @@
     document.getElementById('class-rows').addEventListener('click', async (event) => {
       const button = event.target.closest('button[data-class-action]');
       if (!button) {
+        if (event.target.closest('[data-toggle-past-classes]')) {
+          showPastClasses = !showPastClasses;
+          renderClassManager(adminData.classes);
+          return;
+        }
         const row = event.target.closest('[data-select-class]');
         if (row) setSelectedClass(row.dataset.selectClass);
         return;
