@@ -1144,7 +1144,13 @@
         body.innerHTML = '<tr><td class="p-5 text-center text-slate-500" colspan="7">등록된 수업 일정이 없습니다. 위에서 새 일정을 등록하세요.</td></tr>';
         return;
       }
-      body.innerHTML = classes.map((c) => {
+      // 종료된(시작 시각이 지난) 수업은 목록에서 숨긴다. 단, 달력에서 지금 선택한 수업은 예외로 보여준다.
+      const visible = classes.filter((c) => !isPastClass(c) || c.class_id === currentClassId);
+      if (!visible.length) {
+        body.innerHTML = '<tr><td class="p-5 text-center text-slate-500" colspan="7">예정된 수업 일정이 없습니다. 종료된 수업은 숨겨져 있으며, 달력에서 확인할 수 있습니다.</td></tr>';
+        return;
+      }
+      body.innerHTML = visible.map((c) => {
         const time = `${String(c.start_time || '').slice(0, 5)}~${String(c.end_time || '').slice(0, 5)}`;
         const past = isPastClass(c);
         const pastBadge = past ? ' <span class="ml-1 rounded-full bg-slate-200 px-2 py-0.5 text-xs font-bold text-slate-500">종료</span>' : '';
