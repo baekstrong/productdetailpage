@@ -685,5 +685,23 @@ class StaticPageTests(unittest.TestCase):
         self.assertIn("9 * 3600 * 1000", admin)
 
 
+    def test_admin_payment_check_alert_is_scheduled_and_cancelled(self):
+        solapi = read_page("supabase/functions/solapi-reservations/index.ts")
+        submit = read_page("supabase/functions/submit-reservation/index.ts")
+        admin_fn = read_page("supabase/functions/admin-reservations/index.ts")
+        cancel_fn = read_page("supabase/functions/cancel-reservation/index.ts")
+
+        # 운영자 결제 확인 알림: 결제 링크 문자 발송 후 결제 기한 시각에 ADMIN_PHONE으로 예약 발송
+        self.assertIn("admin_payment_check:", solapi)
+        self.assertIn("{deadline_hours}", solapi)
+        self.assertIn("scheduleAdminPaymentCheck", submit)
+        self.assertIn("'admin_payment_check'", submit)
+        self.assertIn("ADMIN_PHONE", submit)
+        self.assertGreaterEqual(admin_fn.count("await scheduleAdminPaymentCheck("), 4)  # 결제 안내·일괄 승인·재발송·독촉
+        self.assertIn("scheduleAdminPaymentCheck(reservation, info.label, 1)", admin_fn)  # 독촉은 1시간
+        # 결제 완료·취소·마감 시 예약 취소
+        self.assertIn("'payment_deadline_reminder', ADMIN_PAYMENT_CHECK]", admin_fn)
+        self.assertIn("status=eq.scheduled", cancel_fn)  # 본인 취소는 예약된 문자 전부 취소
+
 if __name__ == "__main__":
     unittest.main()

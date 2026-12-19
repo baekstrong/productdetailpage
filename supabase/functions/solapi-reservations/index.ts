@@ -24,6 +24,7 @@ type MessageType =
   | 'admin_payment_reminder'
   | 'admin_seat_released'
   | 'admin_new_reservation'
+  | 'admin_payment_check'
   | 'class_opened'
   | 'custom';
 
@@ -181,6 +182,11 @@ https://www.notion.so/easystrength/Part-2-9910eb46d55f40efad4f986986f5876d?sourc
 신청자: {name} ({phone_masked})
 구분: {status_label}
 현재 신청 {active}명 / 정원 {capacity}명`,
+  // 운영자용 — 결제 링크 문자 발송 후 결제 기한이 지난 시점에 예약 발송(결제·취소되면 자동 취소됨)
+  admin_payment_check: `[케틀벨 원데이 결제 확인]
+{class_date} 수업
+{name}님({phone_masked}) 결제 기한({deadline_hours}시간)이 지났습니다.
+스마트스토어 결제 내역을 확인하고 관리자 화면에서 결제 완료 또는 미결제 마감 처리해 주세요.`,
   // 다음 일정 오픈 알림 — 알림 신청자에게 새 일정이 열렸음을 안내
   class_opened: `케틀벨 원데이 수업 새 일정이 열렸습니다
 

@@ -488,7 +488,10 @@ async function bulkApprove(classId: string, messageText?: string) {
       body: JSON.stringify({ ...updates, updated_at: new Date().toISOString() }),
     });
     // 선착순 통과(결제 안내 대상)에게만 결제 안내 문자 자동 발송. 대기자는 발송하지 않는다.
-    if (i < remaining) await notify(reservation, 'payment 안내', { class_date: info.label, place: info.place, payment_url: PAYMENT_LINK }, undefined, messageText);
+    if (i < remaining) {
+      await notify(reservation, 'payment 안내', { class_date: info.label, place: info.place, payment_url: PAYMENT_LINK }, undefined, messageText);
+      await scheduleAdminPaymentCheck(reservation, info.label);
+    }
   }
   return { ok: true, capacity, remaining, approved, waitlisted };
 }
@@ -579,9 +582,50 @@ async function deleteOpenAlert(id: string) {
   return { ok: true };
 }
 
+// --- 운영자 결제 확인 알림 ---
+// 결제 링크 문자(결제 안내·여석 안내·접수 문자·결제 독촉)가 나가면, 결제 기한이 끝나는 시각에
+// 운영자(ADMIN_PHONE)에게 "결제 확인하세요" 문자를 Solapi 예약 발송으로 걸어 둔다.
+// 그 전에 결제 완료·취소·미결제 마감되면 cancelScheduledFollowups가 예약을 취소해 문자가 나가지 않는다.
+// 결제 링크를 다시 보내면 기존 예약을 취소하고 새 기한으로 다시 건다(기한 재시작).
+const ADMIN_PAYMENT_CHECK = 'admin_payment_check';
+
+async function getDeadlineHours(): Promise<number> {
+  try {
+    const rows = await supabaseFetch('app_settings?key=eq.payment_deadline_hours&select=value');
+    const n = Number(Array.isArray(rows) && rows[0] ? rows[0].value : '');
+    return Number.isInteger(n) && n >= 1 && n <= 72 ? n : 24;
+  } catch (_) {
+    return 24;
+  }
+}
+
+// 지금부터 hours시간 뒤의 KST 시각을 Solapi 예약 형식(YYYY-MM-DDTHH:mm:ss+09:00)으로.
+function kstAfterHours(hours: number): string {
+  const kst = new Date(Date.now() + hours * 3600 * 1000 + 9 * 3600 * 1000);
+  return kst.toISOString().slice(0, 19) + '+09:00';
+}
+
+async function scheduleAdminPaymentCheck(reservation: Record<string, unknown>, classLabel: string, hoursOverride?: number) {
+  const adminPhone = Deno.env.get('ADMIN_PHONE') || '';
+  if (!adminPhone || !reservation || !reservation.id) return;
+  try {
+    await cancelScheduledFollowups(String(reservation.id), [ADMIN_PAYMENT_CHECK]);
+    const hours = hoursOverride || await getDeadlineHours();
+    const scheduledAt = kstAfterHours(hours);
+    const values = {
+      class_date: classLabel,
+      name: String(reservation.applicant_name || '신청자'),
+      phone_masked: maskPhone(String(reservation.phone || '')),
+      deadline_hours: String(hours),
+    };
+    const result = await sendSms(ADMIN_PAYMENT_CHECK, adminPhone, values, scheduledAt) as Record<string, unknown>;
+    await logMessage(String(reservation.id), ADMIN_PAYMENT_CHECK, adminPhone, result, scheduledAt);
+  } catch (_) { /* 베스트 에포트 — 실패해도 결제 안내 처리 자체는 성공 */ }
+}
+
 // 취소/만료 시 해당 예약의 예약된 문자(리마인드·복습·결제 리마인드)를 Solapi에서 취소.
 // types를 지정하면 그 종류만 취소한다(예: 결제 완료 시 결제 리마인드만).
-async function cancelScheduledFollowups(reservationId: string, types: string[] = ['class_reminder', 'review_material', 'payment_deadline_reminder']) {
+async function cancelScheduledFollowups(reservationId: string, types: string[] = ['class_reminder', 'review_material', 'payment_deadline_reminder', ADMIN_PAYMENT_CHECK]) {
   if (!reservationId) return;
   const typeList = types.join(',');
   const rows = await supabaseFetch(`message_logs?reservation_id=eq.${encodeURIComponent(reservationId)}&status=eq.scheduled&message_type=in.(${encodeURIComponent(typeList)})&select=id,provider_message_id`);
@@ -643,6 +687,9 @@ async function resendMessage(classId: string, messageType: string, reservationId
       if (messageType === 'payment 안내' || messageType === 'seat_opened' || messageType === 'payment_final_notice') values.payment_url = PAYMENT_LINK;
       if (messageType === 'review_video') values.video_url = videoLink;
       await notify(reservation, messageType, values, undefined, messageText);
+      // 결제 링크 문자를 다시 보냈으면 운영자 결제 확인 알림도 새 기한으로 다시 건다(독촉은 1시간).
+      if (messageType === 'payment 안내' || messageType === 'seat_opened') await scheduleAdminPaymentCheck(reservation, info.label);
+      if (messageType === 'payment_final_notice') await scheduleAdminPaymentCheck(reservation, info.label, 1);
     }
     sent += 1;
   }
@@ -700,11 +747,12 @@ async function updateReservation(reservationId: string, updates: Record<string, 
         } else {
           const messageType = notifyOverride === 'seat_opened' ? 'seat_opened' : 'payment 안내';
           await notify(updated, messageType, { class_date: info.label, place: info.place, payment_url: PAYMENT_LINK }, undefined, messageText);
+          await scheduleAdminPaymentCheck(updated, info.label);
         }
       }
     } else if (updated.reservation_status === 'confirmed' || updated.payment_status === 'paid') {
-      // 결제가 끝났으니 아직 안 나간 결제 리마인드는 취소한다(문자 없이 처리해도 수행).
-      await cancelScheduledFollowups(String(updated.id), ['payment_deadline_reminder']);
+      // 결제가 끝났으니 아직 안 나간 결제 리마인드·운영자 결제 확인 알림은 취소한다(문자 없이 처리해도 수행).
+      await cancelScheduledFollowups(String(updated.id), ['payment_deadline_reminder', ADMIN_PAYMENT_CHECK]);
       if (!silent) {
         const info = await classInfo(String(updated.class_id || ''));
         await notify(updated, 'payment_completed', { class_date: info.label, place: info.place }, undefined, messageText);

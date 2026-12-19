@@ -119,6 +119,27 @@ async function sendSmsAndLog(reservationId: string, phone: string, messageType: 
 }
 
 
+// 운영자 결제 확인 알림(베스트 에포트) — 결제 기한(운영 설정, 기본 24시간)이 끝나는 시각에 ADMIN_PHONE으로 예약 발송.
+// message_logs에 reservation_id와 함께 scheduled로 남겨, 결제 완료·취소·미결제 마감 시 예약이 취소되게 한다.
+async function scheduleAdminPaymentCheck(reservationId: string, classLabel: string, name: string, phone: string) {
+  const adminPhone = Deno.env.get('ADMIN_PHONE') || '';
+  if (!adminPhone) return;
+  let hours = 24;
+  try {
+    const rows = await supabaseFetch('app_settings?key=eq.payment_deadline_hours&select=value');
+    const n = Number(Array.isArray(rows) && rows[0] ? rows[0].value : '');
+    if (Number.isInteger(n) && n >= 1 && n <= 72) hours = n;
+  } catch (_) { /* 기본 24시간 */ }
+  const kst = new Date(Date.now() + hours * 3600 * 1000 + 9 * 3600 * 1000);
+  const scheduledAt = kst.toISOString().slice(0, 19) + '+09:00';
+  await sendSmsAndLog(reservationId, adminPhone, 'admin_payment_check', {
+    class_date: classLabel,
+    name,
+    phone_masked: maskPhone(phone),
+    deadline_hours: String(hours),
+  }, scheduledAt);
+}
+
 // 운영자 신청 알림(베스트 에포트) — ADMIN_PHONE 미설정이면 생략. 고객 발송 이력(message_logs)에는 남기지 않는다.
 async function notifyAdminNewReservation(values: Record<string, string>) {
   const adminPhone = Deno.env.get('ADMIN_PHONE') || '';
@@ -246,6 +267,8 @@ serve(async (req) => {
       } else {
         // 정원 내 접수 문자(결제 링크 포함).
         await sendSmsAndLog(String(reservation.id), phone, 'reservation_success', { class_date: classLabel, payment_url: PAYMENT_LINK });
+        // 결제 기한이 끝나는 시각에 운영자에게 결제 확인 알림(예약 발송 — 결제·취소 시 자동 취소).
+        await scheduleAdminPaymentCheck(String(reservation.id), classLabel, applicantName, phone);
       }
     }
 
