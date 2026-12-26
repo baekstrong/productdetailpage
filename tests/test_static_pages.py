@@ -480,11 +480,13 @@ class StaticPageTests(unittest.TestCase):
         self.assertIn("messageText", admin_fn)
         self.assertIn("overrideText", admin_fn)
 
-        # 문자 없이 처리(silent): 취소 모달의 '문자 없이 처리' 버튼 → 문자 발송/예약 없이 상태만 변경(예약 문자 취소는 수행)
+        # 문자 없이 처리(silent): 취소 모달의 '문자 없이 처리' 버튼 → 즉시 안내 문자만 생략(예약 문자 취소, 결제 완료 시 리마인드·복습 예약은 수행)
         self.assertIn('id="sms-modal-silent"', admin)
         self.assertIn("문자 없이 처리", admin)
         self.assertIn("SEND_SILENT", admin)
         self.assertIn("Boolean(body.silent)", admin_fn)
+        # 결제 완료를 문자 없이 처리해도 리마인드·복습 예약은 silent 조건 밖에서 항상 실행
+        self.assertRegex(admin_fn, r"undefined, messageText\);\n      \}\n(?:      //[^\n]*\n)*      await scheduleFollowups\(updated, info\);")
         # 본문 무수정 발송은 override 없이 서버 템플릿(수신자별 수업 일정)으로 — 수업 혼재 선택 지원
         self.assertIn("SEND_TEMPLATE", admin)
 

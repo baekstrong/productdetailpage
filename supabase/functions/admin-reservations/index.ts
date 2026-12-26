@@ -718,7 +718,8 @@ async function updateReservation(reservationId: string, updates: Record<string, 
   if (updated && statusChanged) {
     // 분기 우선순위: 미결제 마감은 reservation_status='cancelled'+payment_status='expired'가
     // 한 번에 오므로 expired를 먼저 매칭한다(만료 안내만 발송, 일반 취소 문자는 보내지 않음).
-    // silent=true면 안내 문자 발송/예약은 건너뛰되, 걸려있던 예약 문자 취소 등 정리 작업은 그대로 수행한다.
+    // silent=true면 즉시 나가는 안내 문자만 건너뛴다. 걸려있던 예약 문자 취소 등 정리 작업과
+    // 결제 완료 시 리마인드·복습 예약은 그대로 수행한다.
     if (updated.payment_status === 'expired') {
       if (!silent) {
         const info = await classInfo(String(updated.class_id || ''));
@@ -753,12 +754,13 @@ async function updateReservation(reservationId: string, updates: Record<string, 
     } else if (updated.reservation_status === 'confirmed' || updated.payment_status === 'paid') {
       // 결제가 끝났으니 아직 안 나간 결제 리마인드·운영자 결제 확인 알림은 취소한다(문자 없이 처리해도 수행).
       await cancelScheduledFollowups(String(updated.id), ['payment_deadline_reminder', ADMIN_PAYMENT_CHECK]);
+      const info = await classInfo(String(updated.class_id || ''));
       if (!silent) {
-        const info = await classInfo(String(updated.class_id || ''));
         await notify(updated, 'payment_completed', { class_date: info.label, place: info.place }, undefined, messageText);
-        // 후속 리마인드/복습 예약 문자는 템플릿 그대로 예약 발송한다(수정 본문은 즉시 발송분에만 적용).
-        await scheduleFollowups(updated, info);
       }
+      // '문자 없이 처리'는 즉시 나가는 결제 완료 문자만 생략한다. 리마인드/복습 예약은 항상 건다
+      // (건너뛰면 결제 완료자가 복습 자료를 못 받는다). 예약 문자는 템플릿 그대로 발송(수정 본문은 즉시 발송분에만 적용).
+      await scheduleFollowups(updated, info);
     }
   }
   return { ok: true, reservation: updated };
