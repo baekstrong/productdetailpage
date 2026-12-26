@@ -288,6 +288,9 @@ class StaticPageTests(unittest.TestCase):
         self.assertIn("reservation_received", admin)
         self.assertIn("reservation_cancelled", admin)
         self.assertIn("data-send-video", admin)
+        # 복습 문자 예약: 기록이 없는 결제 완료자도 버튼으로 직접 예약
+        self.assertIn("data-schedule-review", admin)
+        self.assertIn("reviewScheduleTargets", admin)
         self.assertIn("제외:", admin)
 
         # 서버: message_logs 제공 + 재발송 액션
