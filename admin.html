@@ -254,7 +254,7 @@
           <p class="mt-2 text-xs text-slate-500">내용을 수정하면 수정한 내용 그대로 발송됩니다. 수신자 전원에게 같은 내용이 전송됩니다.</p>
           <div class="mt-4 flex flex-wrap items-center gap-2">
             <button id="sms-modal-send" type="button" class="rounded-xl bg-orange-500 px-5 py-3 font-bold text-white">이 내용으로 발송</button>
-            <button id="sms-modal-silent" type="button" class="hidden rounded-xl bg-slate-700 px-5 py-3 font-bold text-white" title="안내 문자를 보내지 않고 상태 변경만 합니다">문자 없이 처리</button>
+            <button id="sms-modal-silent" type="button" class="hidden rounded-xl bg-slate-700 px-5 py-3 font-bold text-white" title="지금 나가는 안내 문자만 생략하고 처리합니다">문자 없이 처리</button>
             <button id="sms-modal-cancel" type="button" class="rounded-xl bg-slate-100 px-5 py-3 font-bold text-slate-700">취소</button>
           </div>
         </div>
@@ -804,6 +804,18 @@
             action = `<button type="button" data-resend-type="${escapeHtml(row.type)}" class="rounded-lg bg-orange-100 px-3 py-1.5 text-xs font-bold text-orange-700">재발송 ${missing.length}명</button>`;
           }
         }
+        // 복습 자료: 기록이 아예 없는 결제 완료자('문자 없이 처리' 등)도 잡아 직접 예약할 수 있게 한다(재발송 버튼 대체).
+        if (row.type === 'review_material') {
+          const targets = reviewScheduleTargets();
+          action = '';
+          if (targets.length) {
+            summary = summary.replace('전체 ', ''); // 미예약자가 있으면 '전체 완료'가 아니다
+            const names = nameList(targets.map((r) => ({ name: r.applicant_name })));
+            action = `<span class="font-bold text-rose-700">미예약: ${names}</span>` + (reviewSendTimePassed()
+              ? '<span class="text-xs text-slate-500">수업이 끝나 예약 불가 · 직접 작성 문자로 보내세요</span>'
+              : `<button type="button" data-schedule-review class="rounded-lg bg-orange-500 px-3 py-1.5 text-xs font-bold text-white">복습 문자 예약 ${targets.length}명</button>`);
+          }
+        }
         // 발송/예약 기록이 있으면 요약을 클릭해 실제 본문을 볼 수 있게 한다.
         if (n > 0) summary = `<button type="button" data-log-detail="${escapeHtml(typesCsv)}" data-log-label="${escapeHtml(row.label)}" class="text-left" title="클릭하면 발송된 문자 내용을 확인합니다">${summary}</button>`;
         return statusRowHtml(row.label, summary, action);
@@ -1000,6 +1012,54 @@
         if (msg) msg.textContent = '재발송했습니다.';
       } catch (error) {
         if (msg) msg.textContent = `재발송 실패: ${error.message}`;
+      }
+    }
+
+    // 선택 수업의 결제 완료자 중 복습 자료 문자가 발송·예약되지 않은 사람.
+    function reviewScheduleTargets() {
+      const done = {};
+      (adminData.messageLogs || []).forEach((l) => {
+        if (l.message_type === 'review_material' && (l.status === 'sent' || l.status === 'scheduled')) done[l.reservation_id] = true;
+      });
+      return reservationsForSelectedClass().filter((r) =>
+        (r.reservation_status === 'confirmed' || r.payment_status === 'paid')
+        && r.reservation_status !== 'cancelled' && r.reservation_status !== 'no_show' && !done[r.id]);
+    }
+
+    // 복습 자료 문자 예약 시각(수업 종료 시각)이 지났는지 — 지나면 서버가 예약하지 않는다.
+    function reviewSendTimePassed() {
+      const c = (adminData.classes || []).find((x) => x.class_id === selectedClassId());
+      if (!c || !c.class_date || !c.end_time) return true;
+      return !(new Date(`${c.class_date}T${String(c.end_time).slice(0, 5)}:00+09:00`).getTime() > Date.now());
+    }
+
+    // 복습 자료 문자만 수업 종료 시각으로 예약한다(예약 상태 변경·결제 완료 문자 없음).
+    let reviewScheduling = false;
+    async function handleScheduleReview() {
+      if (reviewScheduling) return;
+      reviewScheduling = true;
+      const msg = document.getElementById('admin-message');
+      try {
+        await loadAdminData(); // 다른 화면에서 이미 예약했을 수 있어 최신 기록으로 대상을 다시 확인(중복 예약 방지)
+        const classId = selectedClassId();
+        const ids = reviewScheduleTargets().map((r) => r.id);
+        if (!ids.length) { window.alert('예약할 대상이 없습니다. 결제 완료자 모두 예약되어 있습니다.'); return; }
+        if (reviewSendTimePassed()) { window.alert('수업이 끝나 예약할 수 없습니다. 직접 작성 문자로 보내 주세요.'); return; }
+        const result = await confirmSmsBeforeSend('review_material', ids.length, undefined, '지금 바로 발송되지 않고 수업 종료 시각에 발송되도록 예약됩니다.', classId);
+        if (result === null) return;
+        const messageText = typeof result === 'string' ? result : undefined;
+        if (msg) msg.textContent = '복습 문자를 예약하는 중입니다.';
+        await callAdminApi('resendMessage', { classId, messageType: 'review_material', reservationIds: ids, messageText });
+        await loadAdminData();
+        const failed = ids.filter((id) => !(adminData.messageLogs || []).some((l) =>
+          l.reservation_id === id && l.message_type === 'review_material' && (l.status === 'sent' || l.status === 'scheduled'))).length;
+        if (msg) msg.textContent = failed
+          ? `복습 문자 예약: ${ids.length - failed}명 완료, ${failed}명 실패. 문자 발송 현황을 확인하세요.`
+          : `복습 문자를 ${ids.length}명에게 예약했습니다.`;
+      } catch (error) {
+        if (msg) msg.textContent = `복습 문자 예약 실패: ${error.message}`;
+      } finally {
+        reviewScheduling = false;
       }
     }
 
@@ -1304,7 +1364,7 @@
       'payment-target': '선택 인원이 결제 안내 대상으로 지정되고 아래 문자가 발송됩니다.',
       'seat-opened': '선택 인원이 결제 안내 대상으로 전환되고 아래 여석 안내 문자가 발송됩니다.',
       'seat-secured': '자리를 즉시 점유하며(결제 시계는 안 돌아감) 아래 문자가 발송됩니다. 결제 링크는 수업 1주일 전에 따로 보냅니다.',
-      'payment-complete': '결제 확정 처리되고 아래 문자와 함께 전날 리마인드·복습 자료 문자가 예약됩니다.',
+      'payment-complete': '결제 확정 처리되고 아래 문자와 함께 전날 리마인드·복습 자료 문자가 예약됩니다. "문자 없이 처리"를 눌렀다면 문자 발송 현황의 "복습 문자 예약" 버튼이 남아 있는지 확인하세요.',
       'payment-expired': '⚠️ 선택 인원의 예약이 미결제 마감(취소) 처리되고 아래 문자가 발송됩니다.',
       cancel: '⚠️ 선택 인원의 예약이 취소 처리되고 아래 문자가 발송됩니다. 문자를 보내지 않으려면 "문자 없이 처리"를 누르세요.'
     };
@@ -1426,6 +1486,7 @@
     document.getElementById('message-status-rows').addEventListener('click', (event) => {
       const button = event.target.closest('[data-resend-type]');
       if (button) { handleResend(button.dataset.resendType); return; }
+      if (event.target.closest('[data-schedule-review]')) { handleScheduleReview(); return; }
       if (event.target.closest('[data-send-video]')) { handleSendReviewVideo(); return; }
       const detail = event.target.closest('[data-log-detail]');
       if (detail) showLogDetail(detail.dataset.logDetail, detail.dataset.logLabel);
